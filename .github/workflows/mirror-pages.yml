@@ -1,0 +1,34 @@
+name: Publish verified web release
+on:
+  push:
+    branches: [main]
+    paths: ['mirror.py', '.github/workflows/mirror-pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned public release manifest
+        run: |
+          curl --fail --silent --show-error --retry 2 --max-time 120 --proto '=https' --output release.sha256 "https://apex-drift-aurora.sassymandrill64.chatgpt.site/release.sha256?v=09"
+          echo '094fa825b2d94cb7c2dfcc34cd258c3174cc2fedbcd2e24832b6606cce3c1f04  release.sha256' | sha256sum -c -
+      - name: Download and verify approved public release
+        run: python3 mirror.py
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
