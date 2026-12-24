@@ -14,7 +14,8 @@ def download(pair):
     path,expected=pair
     dest=root.joinpath(*path.split("/"))
     dest.parent.mkdir(parents=True,exist_ok=True)
-    subprocess.run(["curl","--fail","--silent","--show-error","--retry","2","--max-time","120","--proto","=https","--output",str(dest),origin+path+"?v=09"],check=True)
+    url=origin+("" if path=="index.html" else path)+"?v=09"
+    subprocess.run(["curl","--location","--max-redirs","3","--proto-redir","=https","--fail","--silent","--show-error","--retry","2","--max-time","120","--proto","=https","--output",str(dest),url],check=True)
     data=dest.read_bytes()
     if path=="index.html" and hashlib.sha256(data).hexdigest()!=expected:
         # Host-specific injected script is not part of the original game.
