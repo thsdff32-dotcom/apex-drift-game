@@ -1,0 +1,41 @@
+name: 发布安卓安装包
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 获取并校验完整原签名安装包
+        shell: bash
+        run: |
+          set -euo pipefail
+          origin='https://apex-drift-aurora.sassymandrill64.chatgpt.site/release-apk'
+          for n in 01 02 03 04; do
+            curl --fail --silent --show-error --location --max-redirs 3 --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 --output "part-$n.bin" "$origin/part-$n.bin?v=android091"
+          done
+          test "$(wc -c < part-01.bin)" -eq 16000000
+          test "$(wc -c < part-02.bin)" -eq 16000000
+          test "$(wc -c < part-03.bin)" -eq 16000000
+          test "$(wc -c < part-04.bin)" -eq 15901361
+          sha256sum -c - <<'CHECKSUMS'
+          9d8568287f8814b8924361203ebc445ff862dd92d5e6e3fd7c7778966a2e812c  part-01.bin
+          96e894cf66b01b03cd919be53537a5097df940106ff719f7fc5146d033b2b712  part-02.bin
+          daa2c1bea157b0e44e31906cc31489c21ac5703a4b219c5449ecacc620de309b  part-03.bin
+          00cfca06b026fa802ec2fc3410c1b9ba1141b6f4e014708c8516c8d8b3bf26c0  part-04.bin
+          CHECKSUMS
+          cat part-01.bin part-02.bin part-03.bin part-04.bin > Apex-Drift-Android.apk
+          test "$(wc -c < Apex-Drift-Android.apk)" -eq 63901361
+          echo 'd3cc25ec8d4c06fbec8f74c1a9e0651de9240cbfa8d5cb3b8575daa0277f551f  Apex-Drift-Android.apk' | sha256sum -c -
+      - name: 发布已校验安装包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create android-v0.9.1 Apex-Drift-Android.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title '极光竞速 安卓远程更新客户端' --notes '安装后从公开网页自动获取最新游戏内容，保留离线备用。'
