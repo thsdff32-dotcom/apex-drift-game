@@ -1,12 +1,14 @@
-import concurrent.futures, hashlib, pathlib, re, subprocess, sys
+import concurrent.futures, hashlib, pathlib, re, subprocess, urllib.parse
 root=pathlib.Path("_site")
 origin="https://apex-drift-aurora.sassymandrill64.chatgpt.site/"
 manifest=pathlib.Path("release.sha256")
 entries={}
-for line in manifest.read_text().splitlines():
-    expected, path=line.split("  ",1)
-    if not re.fullmatch(r"[0-9a-f]{64}",expected) or not re.fullmatch(r"[A-Za-z0-9._/-]+",path) or any(p in ("",".","..") for p in path.split("/")) or path in entries:
-        raise SystemExit("Invalid release manifest")
+for n,line in enumerate(manifest.read_text(encoding="utf-8").splitlines(),1):
+    expected, sep, path=line.partition("  ")
+    parts=path.split("/")
+    unsafe=(not sep or not re.fullmatch(r"[0-9a-f]{64}",expected) or not path or any(p in ("",".","..") or p.lower() in (".git",".github") for p in parts) or any(not c.isprintable() or c in "\\%:?#" for c in path) or path in entries)
+    if unsafe:
+        raise SystemExit(f"Invalid release manifest on line {n}: {path!r}")
     entries[path]=expected
 if not 1 <= len(entries) <= 1500 or "index.html" not in entries:
     raise SystemExit("Invalid release manifest size or entry")
@@ -14,8 +16,8 @@ def download(pair):
     path,expected=pair
     dest=root.joinpath(*path.split("/"))
     dest.parent.mkdir(parents=True,exist_ok=True)
-    url=origin+("" if path=="index.html" else path)+"?v=09"
-    subprocess.run(["curl","--location","--max-redirs","3","--proto-redir","=https","--fail","--silent","--show-error","--retry","2","--max-time","120","--proto","=https","--output",str(dest),url],check=True)
+    url=origin+("" if path=="index.html" else urllib.parse.quote(path,safe="/"))+"?v=09"
+    subprocess.run(["curl","--globoff","--location","--max-redirs","3","--proto-redir","=https","--fail","--silent","--show-error","--retry","2","--max-time","120","--proto","=https","--output",str(dest),url],check=True)
     data=dest.read_bytes()
     if path=="index.html" and hashlib.sha256(data).hexdigest()!=expected:
         # Host-specific injected script is not part of the original game.
