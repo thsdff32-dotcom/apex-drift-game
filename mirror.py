@@ -14,12 +14,14 @@ def download(pair):
     path,expected=pair
     dest=root.joinpath(*path.split("/"))
     dest.parent.mkdir(parents=True,exist_ok=True)
-    subprocess.run(["curl","--fail","--silent","--show-error","--retry","2","--max-time","120","--proto","=https","--output",str(dest),origin+path],check=True)
+    subprocess.run(["curl","--fail","--silent","--show-error","--retry","2","--max-time","120","--proto","=https","--output",str(dest),origin+path+"?v=09"],check=True)
     data=dest.read_bytes()
     if path=="index.html" and hashlib.sha256(data).hexdigest()!=expected:
         # Host-specific injected script is not part of the original game.
         data=re.sub(rb'<script>\(function\(\)\{function c\(\)\{var b=a\.contentDocument.*?__CF\$cv\$?params.*?</script>(?=</body></html>)',b'',data,count=1,flags=re.S)
     if hashlib.sha256(data).hexdigest()!=expected:
+        if path=="index.html":
+            print(f"Index mismatch: bytes={len(data)}, hash={hashlib.sha256(data).hexdigest()}, prefix={data[:120].hex()}",flush=True)
         raise RuntimeError("SHA256 mismatch: "+path)
     dest.write_bytes(data)
     return len(data)
