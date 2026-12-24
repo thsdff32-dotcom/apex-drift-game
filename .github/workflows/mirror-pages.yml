@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths: ['mirror.py', '.github/workflows/mirror-pages.yml']
+  schedule:
+    - cron: '17,47 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,17 +22,63 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch pinned public release manifest
+      - name: Check approved public release
+        id: release
         run: |
-          curl --fail --silent --show-error --retry 2 --max-time 120 --proto '=https' --output release.sha256 "https://apex-drift-aurora.sassymandrill64.chatgpt.site/release-v10.sha256?v=10"
-          echo '81bc83d4b5067e47e6ed28218f91d999d5022670c745b6ef44a99f1b5e6f60eb  release.sha256' | sha256sum -c -
-      - name: Download and verify approved public release
+          set -euo pipefail
+          origin='https://apex-drift-aurora.sassymandrill64.chatgpt.site'
+          target='https://thsdff32-dotcom.github.io/apex-drift-game'
+          curl --fail --silent --show-error --retry 2 --max-time 60 --proto '=https' --output release-current.json "$origin/release-current.json?t=$(date +%s)"
+          status="$(curl --silent --show-error --retry 2 --max-time 30 --proto '=https' --output deployed.json --write-out '%{http_code}' "$target/release-version.json?t=$(date +%s)")"
+          export status
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          pointer=json.loads(pathlib.Path('release-current.json').read_text())
+          v=pointer.get('version')
+          if type(v) is not int or not 13<=v<=9999:
+              raise SystemExit('Invalid release version')
+          expected=f'release-v{v:02d}.sha256'
+          digest=pointer.get('sha256')
+          if pointer.get('manifest')!=expected or not isinstance(digest,str) or not re.fullmatch('[0-9a-f]{64}',digest):
+              raise SystemExit('Invalid release pointer')
+          if v==13 and digest!='5e70b9e03752dbe3f1f5e49092fba2fbe6b093c1e17cd050062be8326525c5ca':
+              raise SystemExit('Initial release manifest does not match approved digest')
+          status=os.environ['status']
+          if status=='200':
+              previous=json.loads(pathlib.Path('deployed.json').read_text())
+              old=previous.get('version')
+              if type(old) is not int or not 13<=old<=9999:
+                  raise SystemExit('Invalid deployed version')
+          elif status=='404':
+              old=0
+          else:
+              raise SystemExit('Cannot verify deployed version: '+status)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              print(f'changed={str(v>old).lower()}',file=out)
+              print(f'version={v:02d}',file=out)
+              print(f'manifest={expected}',file=out)
+              print(f'digest={digest}',file=out)
+          print(f'Current: {old}; approved source: {v}')
+          PY
+      - name: Fetch and verify release manifest
+        if: steps.release.outputs.changed == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_MANIFEST: ${{ steps.release.outputs.manifest }}
+          RELEASE_DIGEST: ${{ steps.release.outputs.digest }}
         run: |
-          sed -i 's/?v=09/?v=10/g' mirror.py
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 2 --max-time 120 --proto '=https' --output release.sha256 "https://apex-drift-aurora.sassymandrill64.chatgpt.site/$RELEASE_MANIFEST?v=$RELEASE_VERSION"
+          printf '%s  release.sha256\n' "$RELEASE_DIGEST" | sha256sum -c -
+          sed -i "s/?v=09/?v=$RELEASE_VERSION/g" mirror.py
           python3 mirror.py
+          cp release-current.json _site/release-version.json
       - uses: actions/configure-pages@v5
+        if: steps.release.outputs.changed == 'true'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.release.outputs.changed == 'true'
         with:
           path: _site
       - id: deployment
+        if: steps.release.outputs.changed == 'true'
         uses: actions/deploy-pages@v4
