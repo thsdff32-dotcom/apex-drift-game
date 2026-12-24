@@ -1,0 +1,63 @@
+name: Deploy Apex Drift web
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "web-*.zip"
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and unpack public release
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import stat, zipfile, shutil, re
+          expected = {"web-core.zip", "web-avatars.zip", "web-environment.zip", "web-landmarks.zip", "web-car-concept.zip", "web-car-sports1.zip", "web-car-sports2.zip"}
+          found = {p.name for p in Path(".").glob("web-*.zip")}
+          if found != expected:
+              raise SystemExit(f"Incomplete release: missing {expected-found}; unexpected {found-expected}")
+          site = Path("_site")
+          site.mkdir()
+          seen = set()
+          for name in sorted(expected):
+              with zipfile.ZipFile(name) as archive:
+                  for entry in archive.infolist():
+                      path = PurePosixPath(entry.filename)
+                      if path.is_absolute() or ".." in path.parts or "\\" in entry.filename or stat.S_ISLNK(entry.external_attr >> 16):
+                          raise SystemExit(f"Unsafe release path: {entry.filename}")
+                      if entry.is_dir():
+                          continue
+                      if path in seen:
+                          raise SystemExit(f"Duplicate release file: {path}")
+                      seen.add(path)
+                      dest = site.joinpath(*path.parts)
+                      dest.parent.mkdir(parents=True, exist_ok=True)
+                      with archive.open(entry) as src, dest.open("xb") as dst:
+                          shutil.copyfileobj(src, dst)
+          if not (site / "index.html").is_file():
+              raise SystemExit("Missing index.html")
+          if not re.search(r"<title>[^<]*V[0-9]+\.[0-9]+[^<]*</title>", (site / "index.html").read_text(encoding="utf-8")):
+              raise SystemExit("Missing release version in page title")
+          (site / ".nojekyll").touch()
+          PY
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
